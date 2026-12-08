@@ -7,4 +7,5 @@
 - PDF 来源要转成可编辑文字，着重号、下划线、波浪线要保留（对照 PNG 核对）。
 - 渲染 docx 用 WPS（KWPS.Application）+ PyMuPDF。处理前检查 `~$` 锁文件。
 - 含反斜杠的 Python 不要用 bash heredoc 写，用 Write 写成文件再运行。
-- 出卷规则还没定（2026-12），等用户决定后再写 `tools/compose.py`。
+- 自动出卷规则还没定，等用户决定后再写 `tools/compose.py`。
+- 已出：文言文专项（每篇只出现一次、重复题合并、答案各卷不一致时并列出处，不自己判），做法见 `tools/README.md`「专项卷」。古诗另出古诗专项卷。

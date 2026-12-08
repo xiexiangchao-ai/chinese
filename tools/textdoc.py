@@ -9,6 +9,8 @@ content 约定（\\n 分段，每行一段）：
   - {{图1}}、{{图2}} 插入 extract 裁出的第 k 张图；单独成行时图片独占一段
   - 以 | 开头的连续行组成表格：| 篇目 | 难题 |
   - 以 >> 开头的行：首行缩进两字（文章正文段落）；居中的标题行以 ^^ 开头
+  - 以 ## 开头的行：加粗小标题，与下一段同页（整卷用）
+  - 单独一行 [[分页]]：下一段从新页开始（整卷用，如答案另起一页）
 """
 import re
 
@@ -130,25 +132,38 @@ def _table(doc, rows, figures):
     t.style = "Table Grid"
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
     for i, r in enumerate(cells):
+        t.rows[i]._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
         for j, c in enumerate(r):
-            _fill(doc, t.cell(i, j).paragraphs[0]._p, c, figures)
+            p = t.cell(i, j).paragraphs[0]._p
+            _fill(doc, p, c, figures)
+            if i < len(cells) - 1:   # 表格不跨页：除末行外都与下一段同页
+                _ordered_child(p.get_or_add_pPr(), "keepNext", _PPR_ORDER)
 
 
 def build_fragment(content, figures, out_path):
     """figures：[{"path": 绝对路径, "w": 宽pt, "h": 高pt}]"""
     doc = base_document()
     lines = content.replace("\r", "").split("\n")
-    i, prev = 0, None
+    i, prev, page_break = 0, None, False
     while i < len(lines):
         line = lines[i]
         if not line.strip():
             i += 1
             continue
+        if line.strip() == "[[分页]]":
+            page_break = True
+            i += 1
+            continue
+        heading = line.startswith("##")
+        if heading:
+            line = "〔粗:" + line[2:].strip() + "〕"
         if line.lstrip().startswith("|"):
             rows = []
             while i < len(lines) and lines[i].lstrip().startswith("|"):
                 rows.append(lines[i])
                 i += 1
+            if prev is not None:   # 表格和它上面的题干同页
+                _ordered_child(prev.find(qn("w:pPr")), "keepNext", _PPR_ORDER)
             _table(doc, rows, figures)
             prev = None
             continue
@@ -157,7 +172,13 @@ def build_fragment(content, figures, out_path):
         if indent or center:
             line = line[2:]
         figure_only = FIG_RE.fullmatch(line.strip()) is not None
-        p = make_para([], line=240 if figure_only else 360, align="center" if center or figure_only else None)
+        p = make_para([], line=240 if figure_only else 360, align="center" if center or figure_only else None,
+                      page_break_before=page_break, keep_next=heading, before=120 if heading else 0)
+        page_break = False
+        nxt = next((l for l in lines[i + 1:] if l.strip()), "")
+        # 篇名和正文、题干和它的小题/选项同页
+        if (center and nxt.startswith(">>")) or re.match(r"(（1）|A[．.]|⑴|①)", nxt) or re.search(r"（[\s　]*）$", line):
+            _ordered_child(p.find(qn("w:pPr")), "keepNext", _PPR_ORDER)
         if indent:
             ind = _ordered_child(p.find(qn("w:pPr")), "ind", _PPR_ORDER)
             ind.set(qn("w:firstLineChars"), "200")
