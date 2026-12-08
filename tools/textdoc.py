@@ -7,7 +7,7 @@ content 约定（\\n 分段，每行一段）：
   - 〔粗:文字〕 加粗
   - \\t 分隔并排的选项，如 "A. 甲\\tB. 乙\\tC. 丙\\tD. 丁"，按制表位等分对齐
   - {{图1}}、{{图2}} 插入 extract 裁出的第 k 张图；单独成行时图片独占一段
-  - 以 | 开头的连续行组成表格：| 篇目 | 难题 |
+  - 以 | 开头的连续行组成表格：| 篇目 | 难题 |；格子里只写 ^ 表示与上面一格合并，只写 < 表示与左边一格合并
   - 以 >> 开头的行：首行缩进两字（文章正文段落）；居中的标题行以 ^^ 开头
   - 以 ## 开头的行：加粗小标题，与下一段同页（整卷用）
   - 单独一行 [[分页]]：下一段从新页开始（整卷用，如答案另起一页）
@@ -82,6 +82,27 @@ def _picture_run(doc, path, width_pt):
     return r
 
 
+BLANK_RE = re.compile(r"(＿{2,})")
+
+
+def _plain_runs(p, text):
+    """普通文字；连续的＿（答题横线）换成带下划线的不换行空格，整条横线不会被折到两行。"""
+    for k, seg in enumerate(BLANK_RE.split(text)):
+        if not seg:
+            continue
+        if k % 2:
+            # 前面加零宽空格，允许在横线前换行（否则横线会把前一个字一起带到下一行）；
+            # 不换行空格按 Times New Roman 排，宽 1/4 字，4 个约等于一个＿
+            zw = _run("​")
+            sz = OxmlElement("w:sz")   # WPS 会给零宽空格留出空隙，字号压到 1 磅
+            sz.set(qn("w:val"), "2")
+            zw.find(qn("w:rPr")).append(sz)
+            p.append(zw)
+            p.append(_run(" " * (4 * len(seg)), "线"))
+        else:
+            p.append(_run(seg))
+
+
 def _tab_run():
     r = OxmlElement("w:r")
     r.append(OxmlElement("w:tab"))
@@ -111,11 +132,11 @@ def _fill(doc, p, text, figures):
             pos = 0
             for m in MARK_RE.finditer(piece):
                 if m.start() > pos:
-                    p.append(_run(piece[pos:m.start()]))
+                    _plain_runs(p, piece[pos:m.start()])
                 p.append(_run(m.group(2), m.group(1)))
                 pos = m.end()
             if pos < len(piece):
-                p.append(_run(piece[pos:]))
+                _plain_runs(p, piece[pos:])
         if i < len(segs) - 1:
             p.append(_tab_run())
     n = len(segs) - 1
@@ -135,9 +156,24 @@ def _table(doc, rows, figures):
         t.rows[i]._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
         for j, c in enumerate(r):
             p = t.cell(i, j).paragraphs[0]._p
-            _fill(doc, p, c, figures)
+            if c not in ("^", "<"):
+                _fill(doc, p, c, figures)
             if i < len(cells) - 1:   # 表格不跨页：除末行外都与下一段同页
                 _ordered_child(p.get_or_add_pPr(), "keepNext", _PPR_ORDER)
+    # 合并单元格：格子里只写 ^ 表示并入上面一格，只写 < 表示并入左边一格
+    get = lambda i, j: cells[i][j] if j < len(cells[i]) else ""
+    for i in range(len(cells)):
+        for j in range(ncol):
+            if get(i, j) in ("^", "<"):
+                continue
+            i2 = i
+            while i2 + 1 < len(cells) and get(i2 + 1, j) == "^":
+                i2 += 1
+            j2 = j
+            while j2 + 1 < ncol and get(i, j2 + 1) == "<":
+                j2 += 1
+            if (i2, j2) != (i, j):
+                t.cell(i, j).merge(t.cell(i2, j2))
 
 
 def build_fragment(content, figures, out_path):
